@@ -108,6 +108,10 @@ button{font:inherit;color:inherit;border:none;cursor:pointer;padding:0}
 @keyframes pulse3{to{box-shadow:0 6px 0 #4a0500,0 0 70px #ffb000}}
 .hbtn:active{transform:translateY(4px)}
 .unhell{font-size:14px;padding:4px 12px;white-space:nowrap}
+/* 3つの かずの けいさん（しきが ひだりから 1つずつ あらわれる） */
+.eq.t3{font-size:64px;gap:8px}.eq.t3 .ans{min-width:124px;height:104px}
+.tin3{opacity:0;animation:tin3 .3s cubic-bezier(.2,1.6,.4,1) forwards}
+@keyframes tin3{from{opacity:0;transform:scale(2.2)}to{opacity:1}}
 .eq{font-size:104px;font-weight:900;display:flex;align-items:center;gap:16px;line-height:1}
 .eq.s{font-size:68px}
 .eq .op{color:#e8360c}.eq .op.mi{color:#1466d8}
@@ -577,6 +581,31 @@ function promote(q){   /* q.pt の ティアの もんだいに つくりかえ�
   }
   q.a=a;q.b=b;q.tier=t;q.input='';
 }
+/* ---------- 3つの かずの けいさん（a＋b＋c、a＋b−c、a−b＋c、a−b−c。ひだりから じゅんに けいさんする） ---------- */
+var NUM_MAX=18;     /* この アプリで あつかう かずの うわげん（2つの かずの もんだいは 18 まで）。とちゅうの こたえも さいごの こたえも 0〜NUM_MAX */
+var TRI_RATE=.25;   /* 3つの かずの もんだいが まざる わりあい（25%） */
+var TRI_START=3;    /* その たんげんを はじめて から なんもん といたら まざりはじめるか（4もんめ から） */
+var TRI_PATS={add:['++'],sub:['--'],mix:['++','+-','-+','--'],word:['++','--']};   /* たんげんごとの パターン */
+var FTRI=/tri/.test(location.hash);   /* どうさかくにんよう：#tri を つけると まいかい 3つの かずの もんだいに なる */
+var qSeen=0;        /* その たんげんで だした もんだいの かず */
+function genTri(pats){
+  for(;;){
+    var p=pick(pats),a=p.charAt(0)==='+'?rnd(1,9):rnd(2,NUM_MAX),b=rnd(1,9),c=rnd(1,9);
+    var mid=p.charAt(0)==='+'?a+b:a-b,ans=p.charAt(1)==='+'?mid+c:mid-c;
+    if(mid<0||mid>NUM_MAX||ans<0||ans>NUM_MAX)continue;      /* とちゅうも さいごも マイナスに しない・うわげんを こえない */
+    return {a:a,b:b,c:c,o1:p.charAt(0),o2:p.charAt(1),mid:mid,ans:ans};
+  }
+}
+/* 3つの かずの ぶんしょうもんだい（たす・たす／ひく・ひく。①ことば ②たす？ひく？ ③けいさん の ながれは おなじ） */
+var WP3={'+':[
+  function(a,b,c){return ['こうえんに こどもが '+cnt(a,'にん')+' います。 '+cnt(b,'にん')+' きました。 また '+cnt(c,'にん')+' きました。 [みんなで] なんにんに なりましたか。','にん']},
+  function(a,b,c){var p=pick([['シール','まい'],['どんぐり','こ'],['カード','まい']]),u=p[1];
+    return [p[0]+'を '+cnt(a,u)+' もって います。 '+cnt(b,u)+' もらいました。 また '+cnt(c,u)+' もらいました。 [ぜんぶで] '+NAN[u]+'に なりましたか。',u]}
+],'-':[
+  function(a,b,c){var p=pick([['あめ','こ','たべました'],['クッキー','まい','たべました'],['いろがみ','まい','つかいました']]),u=p[1];
+    return [p[0]+'が '+cnt(a,u)+' あります。 '+cnt(b,u)+' '+p[2]+'。 また '+cnt(c,u)+' '+p[2]+'。 [のこりは] '+NAN[u]+'ですか。',u]},
+  function(a,b,c){return ['バスに '+cnt(a,'にん')+' のって います。 '+cnt(b,'にん')+' おりました。 また '+cnt(c,'にん')+' おりました。 [のこりは] なんにんですか。','にん']}
+]};
 function newQ(){
   var m=Q.mode,op=m==='add'?'+':m==='sub'?'-':pick(['+','-']),a,b;
   do{
@@ -589,10 +618,17 @@ function newQ(){
   Q.pt=0;Q.tier=0;
   if(hell&&combo<5&&!FT)hell=false;                      /* まちがえた・パスした あとは ふつうに もどる */
   if(!Q.word&&hell){Q.pt=FT||hellTier();promote(Q);Q.lucky=false;Q.zoro=false}
+  /* 3つの かずの もんだい：じごくモード いがいで、TRI_START もん といた あとから TRI_RATE の わりあいで まざる */
+  var seen=qSeen++;
+  if(!Q.tier&&(FTRI||(seen>=TRI_START&&Math.random()<TRI_RATE))){
+    var g=genTri(TRI_PATS[m]);
+    Q.tri=true;Q.a=g.a;Q.b=g.b;Q.c=g.c;Q.o1=g.o1;Q.o2=g.o2;Q.mid=g.mid;Q.ans=g.ans;Q.op=op=g.o1;Q.zoro=false;
+    Q.lucky=Math.random()<.12;
+  }
   Q.spin=!Q.word;Q.intro=Q.word;
   if(!Q.word){Q.pres=FP||pick(PRES.filter(function(x){return x!==lastPres}));lastPres=Q.pres}
   if(Q.word){
-    var w=pick(WP[op])(a,b);Q.u=w[1];Q.step=0;Q.bad=0;Q.kw=[];
+    var w=Q.tri?pick(WP3[op])(Q.a,Q.b,Q.c):pick(WP[op])(a,b);Q.u=w[1];Q.step=0;Q.bad=0;Q.kw=[];
     Q.toks=w[0].split(' ').map(function(t){
       var k=/^\[(.+?)\](.*)$/.exec(t);
       if(k){Q.kw.push(k[1]);return {k:k[1],t:k[2]}}
@@ -600,7 +636,9 @@ function newQ(){
     });
   }
 }
+function opCh(o){return o==='+'?'＋':'−'}
 function hintHTML(){
+  if(Q.tri)return 'ひだりから じゅんに けいさんしよう。<br><b>'+Q.a+'</b>'+opCh(Q.o1)+'<b>'+Q.b+'</b>＝<b>'+Q.mid+'</b>。　<b>'+Q.mid+'</b>'+opCh(Q.o2)+'<b>'+Q.c+'</b>で …？';
   var a=Q.a,b=Q.b;
   if(Q.op==='+'){var n=10-a;
     return '<b>'+a+'</b>は あと <b>'+n+'</b>で 10。　<b>'+b+'</b>を <b>'+n+'</b>と <b>'+(b-n)+'</b>に わけよう。<br>10と <b>'+(b-n)+'</b>で …？'}
@@ -611,6 +649,12 @@ function tierHint(){
   return 'いちの くらいから じゅんに けいさんしよう。<br>'+(Q.op==='+'?'くりあがった <b>1</b>を たすのを わすれずに！':'ひけない ときは となりの くらいから <b>10</b> かりよう！');
 }
 function eqHTML(small){
+  if(Q.tri){     /* 3つの かず：しき ぜんたいを 1ぎょうで みせる */
+    var os=function(o){return '<span class="op'+(o==='-'?' mi':'')+'">'+opCh(o)+'</span>'},parts=[Q.a,os(Q.o1),Q.b,os(Q.o2),Q.c];
+    var an='＝<span class="ans'+(Q.done?' ok':'')+'" id="ans">'+(Q.input||'？')+'</span>';
+    if(small)return '<div class="eq s" style="font-size:56px;gap:10px" id="eq">'+parts.join('')+an+'<span style="font-size:.5em">'+cnt(Q.ans,Q.u).slice(String(Q.ans).length)+'</span></div>';
+    return '<div class="eq t3" id="eq">'+parts.map(function(x,i){return '<span'+(Q.spin?' class="tin3" style="animation-delay:'+i*170+'ms"':'')+'>'+x+'</span>'}).join('')+an+'</div>';
+  }
   if(Q.tier&&!small)return '<div class="eq tq'+(Q.spin?' hin':'')+'" id="eq">'+Q.a+'<span class="op'+(Q.op==='-'?' mi':Q.op==='×'?' mu':'')+'">'+(Q.op==='+'?'＋':Q.op==='-'?'−':'×')+'</span>'+Q.b+
     '＝<span class="ans'+(Q.done?' ok':'')+'" id="ans">'+(Q.input||'？')+'</span></div>';
   var sp=Q.spin?' spin':'',opH='<span class="op'+(Q.op==='-'?' mi':'')+'">'+(Q.op==='+'?'＋':'−')+'</span>';
@@ -656,7 +700,7 @@ function renderQuiz(){
     '<button class="gold" data-act="gacha" style="font-size:22px;padding:8px"'+(can&&!op?'':' disabled')+'>'+(op?'パックは また あした！':'🎴 パックを あけに いく')+'</button></div></div>';
   scr.innerHTML=h;
   if(Q.intro){Q.intro=false;for(var k=0;k<sn;k++)tone(520+k*130,.09,k*.35,'triangle',.06)}
-  if(Q.spin&&!Q.spinning){Q.spinning=true;if(Q.tier)hellIn(Q);else presentQ(Q)}
+  if(Q.spin&&!Q.spinning){Q.spinning=true;if(Q.tier)hellIn(Q);else if(Q.tri)triIn(Q);else presentQ(Q)}
   if(Q.tier)scr.insertAdjacentHTML('beforeend','<div class="flames">'+[0,1,2,3,4,5,6,7,8,9,10,11,12,13].map(function(i){return '<i style="animation-delay:-'+(i*137%500)+'ms">🔥</i>'}).join('')+'</div>');
 }
 function alive(q){return Q===q&&view==='quiz'}
@@ -710,6 +754,14 @@ function presentQ(q){
 function finish(q){
   q.spin=false;
   if(q.lucky){flash(.6);sfx.up(3);confetti(30);render()}
+}
+function triIn(q){   /* 3つの かず：かずと きごうが ひだりから 1つずつ でる（やく 1.15びょう。その あいだは にゅうりょく できない） */
+  for(var i=0;i<5;i++)tone(i%2?660:440+i*60,.08,i*.17,'triangle',.07);
+  setTimeout(function(){
+    if(!alive(q))return;
+    q.spin=false;[].forEach.call(document.querySelectorAll('.tin3'),function(e){e.classList.remove('tin3')});
+    if(q.lucky){flash(.6);sfx.up(3);confetti(30);render()}
+  },1150);
 }
 function hellIn(q){   /* じごくの もんだい：しきが とびだして くる（0.55びょう。その あいだは にゅうりょく できない） */
   tone(70,.5,0,'sawtooth',.12);tone(55,.5,.05,'sawtooth',.1);quake();
@@ -925,7 +977,7 @@ scr.addEventListener('click',function(e){
   else if(act==='devid')idDialog();
   else if(act==='zukan'){view='zukan';sfx.tap();render()}
   else if(act==='gacha'){view='gacha';sfx.tap();render()}
-  else if(act==='go'){Q={mode:el.dataset.m};newQ();view='quiz';sfx.tap();render()}
+  else if(act==='go'){Q={mode:el.dataset.m};qSeen=0;newQ();view='quiz';sfx.tap();render()}
   else if(act==='key'){if(Q.done||Q.spin)return;if(Q.input.length<(Q.tier?3:2))Q.input=String(+(Q.input+el.dataset.n));sfx.tap();$('#ans').textContent=Q.input}
   else if(act==='del'){if(Q.spin)return;Q.input='';sfx.tap();$('#ans').textContent='？'}
   else if(act==='ent')answer();
@@ -948,6 +1000,11 @@ function gainSmall(label){
   stage.appendChild(p);setTimeout(function(){p.remove()},1100);
   var c=$('#coin');if(c)c.lastChild.textContent=S.coins;
 }
+/* どうさかくにんよう：URL に #dbg を つけた ときだけ、もんだいづくりを そとから よべる（tools/test_keisan.mjs が つかう） */
+if(/dbg/.test(location.hash))window.__keisanTest={genTri:genTri,TRI_PATS:TRI_PATS,NUM_MAX:NUM_MAX,TRI_RATE:TRI_RATE,TRI_START:TRI_START,
+  sample:function(mode,n){var out=[],keep=Q,ks=qSeen;Q={mode:mode};qSeen=0;
+    for(var i=0;i<n;i++){newQ();out.push({i:i,tri:!!Q.tri,a:Q.a,b:Q.b,c:Q.c,o1:Q.o1,o2:Q.o2,op:Q.op,mid:Q.mid,ans:Q.ans,tier:Q.tier,text:Q.toks?Q.toks.map(function(t){return (t.k||'')+t.t}).join(' '):''})}
+    Q=keep;qSeen=ks;return out}};
 boot();
 })();
 </script>
