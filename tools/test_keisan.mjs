@@ -4,6 +4,7 @@
 //   2. がめん：3つの かずの しき・ぶんしょうもんだいが でて、こたえの にゅうりょくと はんていが うごく（#tri で こてい）
 //   3. これまでの もんだい（2つの かず・ぶんしょうもんだい）が そのまま うごく
 //   4. スーパーフィーバーモード：えらんだ ときだけ 1ねんせいの はんいの そとの もんだいが でる
+//   5. えんしゅつ：コンボで だんだん はでに なる・いちばん まえに でる・まちがいは やさしく・さいこうレアだけ にじいろ
 import { createRequire } from 'module';
 import { dirname, join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
@@ -11,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'url';
 const { chromium } = createRequire(import.meta.url)('playwright');   // グローバルに いれた playwright も つかえる ように require で よむ
 const FILE = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', 'keisan', 'index.html')).href;
 const errs = [];
+const run = (n) => !process.env.ONLY || process.env.ONLY.includes(String(n));   // ONLY=5 node tools/test_keisan.mjs で 5ばんだけ うごかす
 const ok = (cond, msg) => { if (!cond) errs.push(msg); };
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 const open = async (hash, manual) => {   // manual：スーパーフィーバーの さそいを じぶんで おす
@@ -57,7 +59,7 @@ const solveWord = async (p) => {
 const type = async (p, v) => { for (const ch of String(v)) await p.click(`[data-n="${ch}"]`); await p.click('[data-act=ent]'); };
 
 // ───── 1. もんだいづくり ─────
-{
+if (run(1)) {
   const p = await open('#dbg');
   const r = await p.evaluate(() => {
     const T = window.__keisanTest, out = { max: T.NUM_MAX, rate: T.TRI_RATE, start: T.TRI_START, wordOk: T.WORD_TRI_OK, bad: [], pats: {}, ex: {} };
@@ -131,7 +133,7 @@ const type = async (p, v) => { for (const ch of String(v)) await p.click(`[data-
 }
 
 // ───── 2. がめん：3つの かず（#tri で まいかい でる） ─────
-{
+if (run(2)) {
   const p = await open('#tri');
   const seenOps = new Set();
   for (const mode of ['add', 'sub', 'mix']) {
@@ -187,7 +189,7 @@ const type = async (p, v) => { for (const ch of String(v)) await p.click(`[data-
 }
 
 // ───── 3. これまでの もんだいと まぜて あそぶ ─────
-{
+if (run(3)) {
   const p = await open('');
   let two = 0, tri = 0;
   for (const mode of ['add', 'sub', 'mix']) {
@@ -221,7 +223,7 @@ const type = async (p, v) => { for (const ch of String(v)) await p.click(`[data-
 }
 
 // ───── 4. スーパーフィーバーモード ─────
-{
+if (run(4)) {
   const p = await open('', true);
   const sfOn = () => p.evaluate(() => document.querySelector('#stage').classList.contains('hell'));
   const asked = () => p.locator('.hq').count();
@@ -279,6 +281,104 @@ const type = async (p, v) => { for (const ch of String(v)) await p.click(`[data-
   await p.reload(); await p.click('[data-m=sub]'); await ready(p);
   ok(!(await sfOn()), 'ひらきなおしても モードの まま');
   await p.close();
+}
+
+// ───── 5. えんしゅつ ─────
+if (run(5)) {
+  const p = await open('');
+  // にじいろ フラッシュ（#glow が ほぼ まっしろに ひかる）と ひかりの うごきを かぞえる
+  await p.addInitScript(() => {
+    window.__fx = { rainbow: 0, glow: 0 };
+    const orig = Element.prototype.animate;
+    Element.prototype.animate = function (kf, opt) { if (this.id === 'glow') { window.__fx.glow++; if (kf[0].opacity >= 0.9) window.__fx.rainbow++; } return orig.call(this, kf, opt); };
+  });
+  const seed = async (o) => { await p.evaluate((o) => localStorage.setItem('keisan-oripa-v1', JSON.stringify(Object.assign({ coins: 50, cards: {}, boxNo: 1, combo: 0 }, o))), o); await p.reload(); };
+  // せいかいした ちょくごの えんしゅつを しらべる
+  const correct = async () => {
+    await ready(p);
+    const q = solve(await p.textContent('#eq'));
+    await p.waitForTimeout(3200);   // ラッキーもんだいの かみふぶきが きえるまで まつ
+    await p.evaluate(() => { window.__fx.glow = 0; document.querySelector('#stage').classList.remove('quake'); });
+    await type(p, q.ans); await p.waitForTimeout(250);
+    const r = await p.evaluate(() => {
+      const pop = [...document.querySelectorAll('.pop')].pop(), z = (e) => +getComputedStyle(e).zIndex;
+      return { cls: pop ? pop.className : '', text: pop ? pop.textContent : '', size: pop ? parseFloat(getComputedStyle(pop).fontSize) : 0, zPop: pop ? z(pop) : 0, zOv: z(document.querySelector('#ov')),
+        cf: document.querySelectorAll('.cf').length, zCf: document.querySelector('.cf') ? z(document.querySelector('.cf')) : 0, beams: document.querySelectorAll('.beams').length, zBeams: document.querySelector('.beams') ? z(document.querySelector('.beams')) : 0,
+        zGlow: z(document.querySelector('#glow')), glow: window.__fx.glow, quake: document.querySelector('#stage').classList.contains('quake'), qdur: getComputedStyle(document.querySelector('#stage')).animationDuration };
+    });
+    await p.waitForTimeout(950);
+    r.gone = !(await p.locator('.pop.p1,.pop.p2,.pop.p3').count());   // おおきい もじは 1.2びょう いないに きえる
+    await p.waitForTimeout(700);
+    return r;
+  };
+  const steps = [];
+  for (const [start, want] of [[0, 0], [1, 0], [2, 1], [3, 1], [4, 2], [6, 2], [7, 3], [11, 3], [19, 3]]) {
+    await seed({ combo: start }); await p.click('[data-m=add]');
+    const r = await correct(), c = start + 1;
+    steps.push(`${c}れんぞく→だんかい${want}「${r.text.replace(/🪙.*/, '').trim()}」${Math.round(r.size)}px`);
+    ok(r.cls === 'pop p' + want, `${c}れんぞく：だんかいが ちがう ${r.cls}`);
+    ok(r.zPop > r.zOv && r.zGlow > r.zOv, `${c}れんぞく：えんしゅつが まえに でて いない`);
+    if (want === 0) ok(/できた/.test(r.text) && r.size <= 40 && !r.quake && r.cf === 0 && r.beams === 0 && r.glow === 0, `${c}れんぞく：ひかえめで ない ` + JSON.stringify(r));
+    if (want >= 1) { ok(r.text.includes(c + 'コンボ') && r.size >= 70 && r.gone, `${c}れんぞく：おおきい もじが ちがう／きえない ` + JSON.stringify(r)); ok(r.quake && r.qdur === '0.25s', `${c}れんぞく：ゆれが 0.25びょうで ない ${r.qdur}`); }
+    if (want === 1) ok(r.cf === 0 && r.beams === 0 && r.glow === 0, `${c}れんぞく：はですぎる`);
+    if (want >= 2) ok(r.cf > 0 && r.beams === 1 && r.zCf > r.zOv && r.zBeams > r.zOv, `${c}れんぞく：ほし・かみふぶき・ひかりの すじが ない`);
+    if (want === 2) ok(r.glow === 0, `${c}れんぞく：がめん ぜんたいの ひかりが でた`);
+    if (want === 3) ok(r.glow > 0, `${c}れんぞく：がめん ぜんたいの ひかりが ない`);
+  }
+  console.log('コンボの だんかい：', steps.join(' / '));
+  // まちがい：おおきい もじ・ゆれ なし。ちいさい ひょうじ だけ
+  await seed({ combo: 6 }); await p.click('[data-m=sub]'); await ready(p);
+  const qm = solve(await p.textContent('#eq'));
+  await p.evaluate(() => document.querySelector('#stage').classList.remove('quake'));
+  await type(p, qm.ans + 1); await p.waitForTimeout(200);
+  const miss = await p.evaluate(() => ({ big: document.querySelectorAll('.pop.p1,.pop.p2,.pop.p3').length, mini: (document.querySelector('.pop.mini') || {}).textContent, size: document.querySelector('.pop.mini') ? parseFloat(getComputedStyle(document.querySelector('.pop.mini')).fontSize) : 0,
+    quake: document.querySelector('#stage').classList.contains('quake'), shake: !!document.querySelector('.shake'), cf: document.querySelectorAll('.cf').length }));
+  console.log('まちがい：', JSON.stringify(miss));
+  ok(miss.big === 0 && /おしい/.test(miss.mini || '') && miss.size <= 30 && !miss.quake && !miss.shake && miss.cf === 0, 'まちがいの ひょうじが やさしく ない');
+  // スーパーフィーバー：さそいは おちついた がめん（かみふぶき なし）。はでな えんしゅつは「はいる」の あと
+  await p.close();
+  {
+    const p2 = await open('', true);
+    await p2.evaluate(() => localStorage.setItem('keisan-oripa-v1', JSON.stringify({ coins: 50, cards: {}, boxNo: 1, combo: 4 }))); await p2.reload();
+    await p2.click('[data-m=add]'); await ready(p2);
+    await type(p2, solve(await p2.textContent('#eq')).ans);
+    await p2.waitForSelector('.hq', { timeout: 4000 }); await p2.waitForTimeout(300);
+    const calm = await p2.evaluate(() => ({ cf: document.querySelectorAll('.cf').length, beams: document.querySelectorAll('.beams').length, big: document.querySelectorAll('.pop').length,
+      anim: [...document.querySelectorAll('.hq .oni,.hq .hbtn')].map((e) => getComputedStyle(e).animationName).join(',') }));
+    ok(calm.cf === 0 && calm.beams === 0 && calm.big === 0 && /^(none,?)+$/.test(calm.anim), 'さそいの がめんが おちついて いない ' + JSON.stringify(calm));
+    await p2.click('#hy'); await p2.waitForTimeout(650);
+    const ent = await p2.evaluate(() => { const pop = document.querySelector('.pop.p3'); return { text: pop ? pop.textContent : '', size: pop ? parseFloat(getComputedStyle(pop).fontSize) : 0, beams: document.querySelectorAll('.beams').length, cf: document.querySelectorAll('.cf').length,
+      dark: +getComputedStyle(document.querySelector('#dark')).opacity, quake: getComputedStyle(document.querySelector('#stage')).animationDuration }; });
+    console.log('スーパーフィーバーの にゅうじょう：', JSON.stringify(ent));
+    ok(/スーパーフィーバー！/.test(ent.text) && ent.size >= 90 && ent.beams === 1 && ent.cf > 0 && ent.dark > 0.3, 'にゅうじょう えんしゅつが たりない');
+    await p2.close();
+  }
+  // パック：さいこうレア（UR）が でた ときだけ にじいろ フラッシュ
+  const packFx = async (box, coins) => {
+    const p3 = await open('');
+    await p3.addInitScript(() => { window.__fx = { rainbow: 0 }; const o = Element.prototype.animate; Element.prototype.animate = function (kf, opt) { if (this.id === 'glow' && kf[0].opacity >= 0.9) window.__fx.rainbow++; return o.call(this, kf, opt); }; });
+    await p3.evaluate(([box, coins]) => localStorage.setItem('keisan-oripa-v1', JSON.stringify({ coins, cards: {}, boxNo: 1, box, last: '2000-1-1' })), [box, coins]); await p3.reload();
+    await p3.click('[data-act=gacha]'); await p3.click('[data-act=draw]'); await p3.waitForTimeout(300); await p3.click('#ov');
+    await p3.waitForFunction(() => document.querySelector('.flip') || document.querySelector('.cardin'), null, { timeout: 15000 });
+    let before = await p3.evaluate(() => window.__fx.rainbow), top = 0, sustained = false;
+    if (await p3.locator('.flip').count()) {
+      const n = await p3.locator('.flip').count();
+      for (let i = 0; i < n; i++) { await p3.click(`.flip >> nth=${i}`, { force: true }); await p3.waitForTimeout(2400); }
+      top = await p3.locator('.flip.top').count();
+    } else await p3.waitForTimeout(600);
+    const rainbow = await p3.evaluate(() => window.__fx.rainbow);
+    await p3.waitForTimeout(1200);
+    sustained = await p3.evaluate(() => +getComputedStyle(document.querySelector('#glow')).opacity > 0.05 || document.querySelector('#rays').className === 'ur');
+    await p3.close();
+    return { before, rainbow, top, sustained };
+  };
+  const ur1 = await packFx({ N: 0, R: 0, SR: 0, SSR: 0, UR: 1, pad: 1 }, 50);            // UR 1まい（1まいびき。さいごの 1くち なので ラストワンも つづく）
+  const urGrid = await packFx({ N: 1, R: 0, SR: 0, SSR: 1, UR: 1, pad: 1 }, 100);        // 2まい（グリッド）
+  const low = await packFx({ N: 3, R: 2, SR: 2, SSR: 3, UR: 0 }, 250);                   // UR なし（SSR までは にじいろに ならない）
+  console.log('にじいろ フラッシュ：UR 1まい', JSON.stringify(ur1), ' グリッド', JSON.stringify(urGrid), ' UR なし', JSON.stringify(low));
+  ok(ur1.rainbow >= 1 && !ur1.sustained, 'UR で にじいろ フラッシュが でない／のこる');
+  ok(low.rainbow === 0 && low.top === 0, 'UR いがいで にじいろ フラッシュが でた');
+  ok(!urGrid.sustained && !low.sustained, 'にじいろが のこった');
 }
 
 await browser.close();
