@@ -113,6 +113,18 @@ if (run(1)) {
     out.sf.share = hard / n; out.sf.tri = tri3 / n; out.sf.two = two / n;
     for (const k in out.sf.kinds) out.sf.kinds[k] = Math.round(out.sf.kinds[k] / hard * 100) + '%';
     out.sf.wordTier = T.sample('word', 3000, true).filter((q) => q.tier).length;
+    // 3けた（ティア3）は れんぞく せいかいが THREE_DIGIT_COMBO いじょうの ときだけ
+    out.d3 = { at: T.THREE_DIGIT_COMBO, rows: [] };
+    for (const c of [5, 10, 19, 20, 21, 40]) {
+      let n3 = 0, hardN = 0, all = 0, big = 0; const kinds = {};
+      for (const mode of ['add', 'sub', 'mix']) for (let k = 0; k < 500; k++) for (const q of T.sample(mode, 40, true, c)) {
+        all++; if (!q.tier) continue; hardN++; kinds[q.tier] = (kinds[q.tier] || 0) + 1;
+        if (q.tier === 3) n3++;
+        if (q.tier !== 3 && (q.a >= 100 || q.b >= 100 || q.ans >= 100)) big++;   // ほかの しゅるいに 3けたが まぎれて いないか
+      }
+      for (const k in kinds) kinds[k] = Math.round(kinds[k] / hardN * 100) + '%';
+      out.d3.rows.push({ combo: c, all, hard: hardN, share: hardN / all, three: n3, big, kinds });
+    }
     return out;
   });
   console.log(`スーパーフィーバー：ふつうの ときの はんいの そと ${r.sf.normalTier}もん ／ モード中 はんいの そと ${(r.sf.share * 100).toFixed(1)}%・3つの かず ${(r.sf.tri * 100).toFixed(1)}%・2つの かず ${(r.sf.two * 100).toFixed(1)}%`);
@@ -120,6 +132,14 @@ if (run(1)) {
   ok(r.sf.normalTier === 0, 'ふつうの ときに はんいの そとが でた');
   ok(r.sf.share > 0.2 && r.sf.share < 0.4, 'スーパーフィーバー中の わりあいが 2〜4わりで ない ' + r.sf.share);
   ok(r.sf.wordTier === 0, 'ぶんしょうもんだいに はんいの そとが でた');
+  console.log(`3けたの かいほう：れんぞく ${r.d3.at} いじょう`);
+  for (const x of r.d3.rows) {
+    console.log(`  れんぞく ${x.combo}：${x.all}もん中 はんいの そと ${x.hard}もん（${(x.share * 100).toFixed(1)}%）、3けた ${x.three}もん　しゅるい ${JSON.stringify(x.kinds)}`);
+    ok(x.share > 0.27 && x.share < 0.33, `れんぞく ${x.combo}：はんいの そとの わりあいが かわった ${x.share}`);
+    ok(x.big === 0, `れんぞく ${x.combo}：ほかの しゅるいに 3けたが まざった`);
+    if (x.combo < r.d3.at) ok(x.three === 0, `れんぞく ${x.combo}：3けたが でた（${x.three}もん）`);
+    else ok(x.three > x.hard * 0.07 && x.three < x.hard * 0.13, `れんぞく ${x.combo}：3けたが 1わりで ない（${x.three}/${x.hard}）`);
+  }
   console.log(`うわげん NUM_MAX=${r.max}  わりあい TRI_RATE=${r.rate}  かいし TRI_START=${r.start}`);
   console.log('パターン：', JSON.stringify(r.pats), ' れい：', Object.values(r.ex).join('  '));
   console.log('まざる わりあい：', Object.entries(r.mix).map(([k, v]) => `${k} ${(v.rate * 100).toFixed(1)}%（さいしょの ${v.from}もんに でた かず ${v.early}）`).join(' / '));

@@ -607,9 +607,18 @@ var WP={'+':[
 var SF_COMBO=5;     /* なんれんぞく せいかいで きくか（フィーバーが はじまる かずと おなじ） */
 var SF_RATE=.3;     /* スーパーフィーバー中に はんいの そとの もんだいが まざる わりあい（30%） */
 var SF_TIERS=[[1,.4],[2,.3],[4,.2],[3,.1]];   /* はんいの そとの もんだいの しゅるいと わりあい：ティア1 40%、ティア2 30%、九九 20%、3けた 10% */
+var THREE_DIGIT_COMBO=20;   /* 3けたの けいさん（ティア3）は、れんぞく せいかいが この かず いじょうに なってから でる。
+                               それまでは ぜったいに ださず、3けたの ぶんは ほかの はんいの そとの もんだい（2けた・九九）に ふりわける。
+                               まちがえて れんぞくが きれたら、また この かずに なるまで でない */
 var TM=[1,4,6,10,10],TN=['','2けたと 1けた','2けたと 2けた','3けた','かけざん 九九'];   /* TM：コインの ばいりつ */
 var hell=false,sfAsked=false;   /* hell：スーパーフィーバーモード中。sfAsked：いまの フィーバーで もう きいたか */
-function sfTier(){var r=Math.random(),i=0;for(;i<SF_TIERS.length-1;i++){if(r<SF_TIERS[i][1])break;r-=SF_TIERS[i][1]}return SF_TIERS[i][0]}
+function sfTier(){
+  var list=SF_TIERS.filter(function(x){return x[0]!==3||combo>=THREE_DIGIT_COMBO}),sum=0,i;
+  for(i=0;i<list.length;i++)sum+=list[i][1];
+  var r=Math.random()*sum;            /* のこった しゅるいで わりあいを たもったまま えらぶ */
+  for(i=0;i<list.length-1;i++){if(r<list[i][1])break;r-=list[i][1]}
+  return list[i][0];
+}
 var FT=+(/t([1-4])/.exec(location.hash)||[])[1]||0;   /* どうさかくにんよう：URL の さいごに #t1〜#t4 を つけると、さいしょから スーパーフィーバーモードで、その ティアの もんだいだけが でる */
 if(FT)hell=true;
 /* もんだいの だしかた：まいかい ランダム。おなじ だしかたは つづけない。どうさかくにんよう：#pslot #pgacha #pcard #pdice で こてい（#t3,pdice も できる） */
@@ -1079,8 +1088,8 @@ function gainSmall(label){
 /* どうさかくにんよう：URL に #dbg を つけた ときだけ、もんだいづくりを そとから よべる（tools/test_keisan.mjs が つかう） */
 if(/dbg/.test(location.hash))window.__keisanTest={genTri:genTri,TRI_PATS:TRI_PATS,NUM_MAX:NUM_MAX,TRI_RATE:TRI_RATE,TRI_START:TRI_START,
   WORD_TRI_OK:WORD_TRI_OK,
-  SF_RATE:SF_RATE,SF_COMBO:SF_COMBO,TM:TM,
-  sample:function(mode,n,sf){var out=[],keep=Q,ks=qSeen,ko=okSeen,kh=hell,kc=combo;Q={mode:mode};qSeen=0;okSeen=0;hell=!!sf;if(sf)combo=SF_COMBO;   /* まいかい せいかいした ことに して n もん つくる */
+  SF_RATE:SF_RATE,SF_COMBO:SF_COMBO,TM:TM,THREE_DIGIT_COMBO:THREE_DIGIT_COMBO,
+  sample:function(mode,n,sf,cmb){var out=[],keep=Q,ks=qSeen,ko=okSeen,kh=hell,kc=combo;Q={mode:mode};qSeen=0;okSeen=0;hell=!!sf;if(sf)combo=cmb||SF_COMBO;   /* cmb：れんぞく せいかいの かずを きめて つくる */   /* まいかい せいかいした ことに して n もん つくる */
     for(var i=0;i<n;i++){newQ();out.push({i:i,tri:!!Q.tri,a:Q.a,b:Q.b,c:Q.c,o1:Q.o1,o2:Q.o2,op:Q.op,mid:Q.mid,ans:Q.ans,tier:Q.tier,kw:Q.kw||[],
       text:Q.toks?Q.toks.map(function(t){return (t.k||'')+t.t}).join(' '):''});okSeen++}
     Q=keep;qSeen=ks;okSeen=ko;hell=kh;combo=kc;return out}};
