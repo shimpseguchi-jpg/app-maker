@@ -3,6 +3,7 @@
 //   1. もんだいづくり：3つの かずの もんだいの はんい・パターン・まざる わりあい（#dbg の フックを つかう）
 //   2. がめん：3つの かずの しき・ぶんしょうもんだいが でて、こたえの にゅうりょくと はんていが うごく（#tri で こてい）
 //   3. これまでの もんだい（2つの かず・ぶんしょうもんだい）が そのまま うごく
+//   4. スーパーフィーバーモード：えらんだ ときだけ 1ねんせいの はんいの そとの もんだいが でる
 import { createRequire } from 'module';
 import { dirname, join } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
@@ -12,11 +13,11 @@ const FILE = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', '
 const errs = [];
 const ok = (cond, msg) => { if (!cond) errs.push(msg); };
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
-const open = async (hash) => {
+const open = async (hash, manual) => {   // manual：スーパーフィーバーの さそいを じぶんで おす
   const p = await browser.newPage({ viewport: { width: 1024, height: 640 } });
   p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
-  // じごくモードの さそいは「ふつうで つづける」を おす
-  await p.addInitScript(() => setInterval(() => { const e = document.querySelector('#hn'); if (e) e.click(); }, 100));
+  // スーパーフィーバーの さそいは「はいらない」を おす
+  if (!manual) await p.addInitScript(() => setInterval(() => { const e = document.querySelector('#hn'); if (e) e.click(); }, 100));
   await p.goto(FILE + (hash || ''));
   return p;
 };
@@ -27,6 +28,13 @@ const solve = (text) => {
   const steps = [v];
   for (let i = 1; i + 1 < m.length; i += 2) { const n = +m[i + 1]; v = m[i] === '＋' ? v + n : m[i] === '−' ? v - n : v * n; steps.push(v); }
   return { ans: v, steps, terms: (m.length + 1) / 2, ops: m.filter((x) => /[＋−×]/.test(x)).join('') };
+};
+// 1ねんせいの はんいの なかの しきか（2つの かず：1けた＋1けた／18まで−1けた、3つの かず：とちゅうも こたえも 0〜18）
+const inGrade1 = (text) => {
+  const m = text.match(/\d+|[＋−×]/g), q = solve(text), n = m.filter((x) => /\d/.test(x)).map(Number);
+  if (/×/.test(text)) return false;
+  if (q.terms === 3) return n.every((v) => v <= 18) && n[1] <= 9 && n[2] <= 9 && q.steps.every((v) => v >= 0 && v <= 18);
+  return m[1] === '＋' ? n[0] <= 9 && n[1] <= 9 : n[0] <= 18 && n[1] <= 9 && q.ans >= 0;
 };
 const coins = async (p) => +(await p.textContent('#coin')).replace(/\D/g, '');
 const ready = async (p) => {   // もんだいの ていじが おわるまで まつ
@@ -93,8 +101,23 @@ const type = async (p, v) => { for (const ch of String(v)) await p.click(`[data-
       out.mix[mode] = { early, rate: tri / n, two, from };
       if (mode === 'word') out.wordPats = [...wp].sort().join(' ');
     }
+    // スーパーフィーバー：ふつうの ときは はんいの そと（tier）が 0。モード中は SF_RATE の わりあいで まざる
+    out.sf = { rate: T.SF_RATE, combo: T.SF_COMBO, tm: T.TM, normalTier: 0, kinds: {} };
+    for (const mode of ['add', 'sub', 'mix', 'word']) out.sf.normalTier += T.sample(mode, 6000).filter((q) => q.tier).length;
+    let n = 0, hard = 0, tri3 = 0, two = 0;
+    for (const mode of ['add', 'sub', 'mix']) for (let k = 0; k < 300; k++) for (const q of T.sample(mode, 40, true)) {
+      n++; if (q.tier) { hard++; out.sf.kinds[q.tier] = (out.sf.kinds[q.tier] || 0) + 1; } else if (q.tri) tri3++; else two++;
+    }
+    out.sf.share = hard / n; out.sf.tri = tri3 / n; out.sf.two = two / n;
+    for (const k in out.sf.kinds) out.sf.kinds[k] = Math.round(out.sf.kinds[k] / hard * 100) + '%';
+    out.sf.wordTier = T.sample('word', 3000, true).filter((q) => q.tier).length;
     return out;
   });
+  console.log(`スーパーフィーバー：ふつうの ときの はんいの そと ${r.sf.normalTier}もん ／ モード中 はんいの そと ${(r.sf.share * 100).toFixed(1)}%・3つの かず ${(r.sf.tri * 100).toFixed(1)}%・2つの かず ${(r.sf.two * 100).toFixed(1)}%`);
+  console.log('  しゅるい（ティア1=2けたと1けた、2=2けたと2けた、3=3けた、4=九九）：', JSON.stringify(r.sf.kinds), ' ばいりつ：', r.sf.tm.slice(1).join('/'));
+  ok(r.sf.normalTier === 0, 'ふつうの ときに はんいの そとが でた');
+  ok(r.sf.share > 0.2 && r.sf.share < 0.4, 'スーパーフィーバー中の わりあいが 2〜4わりで ない ' + r.sf.share);
+  ok(r.sf.wordTier === 0, 'ぶんしょうもんだいに はんいの そとが でた');
   console.log(`うわげん NUM_MAX=${r.max}  わりあい TRI_RATE=${r.rate}  かいし TRI_START=${r.start}`);
   console.log('パターン：', JSON.stringify(r.pats), ' れい：', Object.values(r.ex).join('  '));
   console.log('まざる わりあい：', Object.entries(r.mix).map(([k, v]) => `${k} ${(v.rate * 100).toFixed(1)}%（さいしょの ${v.from}もんに でた かず ${v.early}）`).join(' / '));
@@ -194,6 +217,67 @@ const type = async (p, v) => { for (const ch of String(v)) await p.click(`[data-
   console.log(`ぶんしょう 16もん：2つの かず ${w2}もん、3つの かず ${w3}もん`);
   console.log(`まぜて あそぶ：2つの かず ${two}もん、3つの かず ${tri}もん（けいさん 36もん中）`);
   ok(two > 0, '2つの かずが でない');
+  await p.close();
+}
+
+// ───── 4. スーパーフィーバーモード ─────
+{
+  const p = await open('', true);
+  const sfOn = () => p.evaluate(() => document.querySelector('#stage').classList.contains('hell'));
+  const asked = () => p.locator('.hq').count();
+  const playOne = async (expectRange) => {   // 1もん せいかいする。{out：はんいの そとか, gain}
+    await ready(p);
+    const text = await p.textContent('#eq'), q = solve(text), out = !inGrade1(text), c0 = await coins(p);
+    if (expectRange) ok(!out, 'はんいの そとが でた ' + text);
+    await type(p, q.ans); await p.waitForTimeout(1700);
+    return { out, text, gain: (await coins(p)) - c0, ans: q.ans };
+  };
+  await p.click('[data-m=mix]');
+  for (let i = 0; i < 4; i++) { await playOne(true); ok(!(await asked()), 'はやく きかれた'); }
+  await playOne(true);                         // 5れんぞく → きかれる
+  await p.waitForSelector('.hq', { timeout: 4000 });
+  const ask = (await p.textContent('.hq')).replace(/\s+/g, ' ');
+  ok(/スーパーフィーバーモード はいる？/.test(ask) && (await p.textContent('#hy')) === 'はいる' && (await p.textContent('#hn')) === 'はいらない', 'さそいの もじが ちがう ' + ask);
+  await p.screenshot({ path: process.env.SHOT ? process.env.SHOT + '/sf_ask.png' : undefined }).catch(() => {});
+  // はいらない → ふつうの まま。おなじ フィーバーの あいだは もう きかれない
+  await p.click('#hn'); await p.waitForTimeout(300);
+  ok(!(await sfOn()), 'はいらないのに モードに なった');
+  for (let i = 0; i < 12; i++) { await playOne(true); ok(!(await asked()) && !(await sfOn()), 'はいらないの あとに また きかれた／モードに なった'); }
+  await p.click('[data-act=home]'); await p.click('[data-m=add]');
+  for (let i = 0; i < 3; i++) { await playOne(true); ok(!(await asked()), 'たんげんを かえたら また きかれた'); }
+  // まちがえる → フィーバーが きれる → また 5れんぞくで きかれる
+  await ready(p); await type(p, 0); await p.waitForTimeout(200);
+  let q0 = solve(await p.textContent('#eq')); await type(p, q0.ans); await p.waitForTimeout(1700);
+  for (let i = 0; i < 4; i++) { await playOne(true); ok(!(await asked()), 'フィーバーの まえに きかれた'); }
+  await playOne(true);
+  await p.waitForSelector('.hq', { timeout: 4000 });
+  // はいる → モードの ひょうじ。はんいの そとは いちぶだけ まざる
+  await p.click('#hy'); await p.waitForTimeout(2200);
+  ok(await sfOn(), 'はいるのに モードに ならない');
+  ok(/スーパーフィーバー/.test(await p.textContent('.top h2')), 'モードの ひょうじが ない');
+  let hard = 0, norm = 0; const ex = [];
+  for (let i = 0; i < 40; i++) {
+    ok(await sfOn(), 'モードの ひょうじが きえた');
+    const r = await playOne(false);
+    if (r.out) { hard++; if (ex.length < 6) ex.push(r.text.replace('？', r.ans) + ' +' + r.gain); ok(r.gain >= 40, 'はんいの そとの コインが すくない ' + r.text + ' ' + r.gain); }
+    else { norm++; ok(r.gain >= 20 && r.gain <= 30, 'ふつうの もんだいの コインが フィーバーばいりつで ない ' + r.text + ' ' + r.gain); }
+    ok(r.gain > 0, 'せいかいに ならない ' + r.text);
+    ok(!(await asked()), 'モード中に きかれた');
+  }
+  console.log(`スーパーフィーバー（がめん）40もん：はんいの そと ${hard}もん、ふつう ${norm}もん。れい：${ex.join('  ')}`);
+  ok(hard >= 4 && hard <= 22 && norm > 0, 'まざりかたが おかしい ' + hard);
+  // まちがえる → その もんだいの あとは ふつうに もどる（はんいの そとは でない）
+  await ready(p); q0 = solve(await p.textContent('#eq')); await type(p, q0.ans + 1); await p.waitForTimeout(200);
+  await type(p, q0.ans); await p.waitForTimeout(1700);
+  for (let i = 0; i < 4; i++) { await playOne(true); ok(!(await sfOn()), 'まちがえた あとも モードの まま'); }
+  // 「ふつうに もどる」でも やめられる。やめた あとは おなじ フィーバーでは きかれない
+  await playOne(true); await p.waitForSelector('.hq', { timeout: 4000 }); await p.click('#hy'); await p.waitForTimeout(2200);
+  ok(await sfOn(), 'もういちど はいれない');
+  await p.click('[data-act=unhell]'); await p.waitForTimeout(200);
+  for (let i = 0; i < 6; i++) { await playOne(true); ok(!(await sfOn()) && !(await asked()), 'やめた あとに また きかれた／モードに なった'); }
+  // ひらきなおすと モードは おわって いる
+  await p.reload(); await p.click('[data-m=sub]'); await ready(p);
+  ok(!(await sfOn()), 'ひらきなおしても モードの まま');
   await p.close();
 }
 
