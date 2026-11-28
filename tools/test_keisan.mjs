@@ -33,13 +33,27 @@ const ready = async (p) => {   // もんだいの ていじが おわるまで �
   await p.waitForFunction(() => !document.querySelector('.reel.spin') && !document.querySelector('.tin3') || document.querySelector('.eq.tq'), null, { timeout: 8000 });
   await p.waitForTimeout(1250);
 };
+// ぶんしょうの「だいじな ことば」が しめす けいさん（テストがわで べつに もって いる たいおうひょう）
+const KW_OP = (k) => (/きました|もらいました|のりました|あわせて|みんなで|もらうと|ぜんぶで|ふえると/.test(k) ? '+' : /たべました|つかいました|あげました|おりました|のこりは|ちがいは|おおい/.test(k) ? '-' : '?');
+// ぶんしょうもんだいを 1もん とく（①ことば → ②たす？ひく？（3つの かずは 2かい）→ ③けいさん）。しきの じょうほうを かえす
+const solveWord = async (p) => {
+  await p.click('.tok:has(.kw) >> nth=0', { force: true });
+  const kws = await p.$$eval('.tok .kw', (els) => els.map((e) => e.textContent));
+  const nums = ((await p.textContent('.story')).match(/\d+/g) || []).length;
+  const ops = nums === 3 ? [KW_OP(kws[0]), KW_OP(kws[1])] : [KW_OP(kws[0])];
+  for (const o of ops) { await p.click(`[data-o="${o}"]`, { force: true }); await p.waitForTimeout(60); }
+  const text = await p.textContent('#eq'), q = solve(text);
+  await type(p, q.ans);
+  return { ...q, text, nums, kws, want: ops.map((o) => (o === '+' ? '＋' : '−')).join('') };
+};
 const type = async (p, v) => { for (const ch of String(v)) await p.click(`[data-n="${ch}"]`); await p.click('[data-act=ent]'); };
 
 // ───── 1. もんだいづくり ─────
 {
   const p = await open('#dbg');
   const r = await p.evaluate(() => {
-    const T = window.__keisanTest, out = { max: T.NUM_MAX, rate: T.TRI_RATE, start: T.TRI_START, bad: [], pats: {}, ex: {} };
+    const T = window.__keisanTest, out = { max: T.NUM_MAX, rate: T.TRI_RATE, start: T.TRI_START, wordOk: T.WORD_TRI_OK, bad: [], pats: {}, ex: {} };
+    const kwOp = (k) => (/きました|もらいました|のりました/.test(k) ? '+' : /たべました|つかいました|あげました|おりました/.test(k) ? '-' : '?');
     for (const mode of ['add', 'sub', 'mix', 'word']) {
       const seen = new Set();
       for (let i = 0; i < 20000; i++) {
@@ -55,29 +69,40 @@ const type = async (p, v) => { for (const ch of String(v)) await p.click(`[data-
     out.mix = {};
     for (const mode of ['add', 'sub', 'mix', 'word']) {
       let early = 0, tri = 0, n = 0, two = 0;
+      const from = mode === 'word' ? T.WORD_TRI_OK : T.TRI_START;   // ぶんしょうは 5もん せいかい してから、けいさんは 3もん といて から
+      const wp = new Set();
       for (let k = 0; k < 400; k++) {
         const qs = T.sample(mode, 50);
         for (const q of qs) {
-          if (q.i < T.TRI_START) { if (q.tri) early++; continue; }
+          if (q.i < from) { if (q.tri) early++; continue; }
           n++; if (q.tri) tri++; else two++;
           if (!q.tri && mode !== 'word') {   // これまでの 2つの かずの もんだいは そのまま（たしざん：こたえ 11〜18、ひきざん：11〜18 − 1けた）
             const okQ = q.op === '+' ? (q.a >= 2 && q.a <= 9 && q.b >= 2 && q.b <= 9 && q.ans >= 11 && q.ans <= 18) : (q.a >= 11 && q.a <= 18 && q.b >= 2 && q.b <= 9 && q.ans >= 2 && q.ans <= 9);
             if (!okQ) out.bad.push('2num ' + JSON.stringify(q));
           }
-          if (q.tri && mode === 'word') { if (q.o1 !== q.o2) out.bad.push('word mixed ops'); for (const v of [q.a, q.b, q.c]) if (!q.text.includes(String(v))) out.bad.push('word text ' + q.text); }
+          if (q.tri && mode === 'word') {   // ぶんしょう：かずが 3つ・ことばが しめす けいさんが しきと おなじ・こたえが はんいない
+            wp.add(q.o1 + q.o2);
+            const nums = (q.text.match(/\d+/g) || []).map(Number);
+            if (nums.length !== 3 || nums[0] !== q.a || nums[1] !== q.b || nums[2] !== q.c) out.bad.push('word nums ' + q.text);
+            if (q.kw.length !== 2 || kwOp(q.kw[0]) !== q.o1 || kwOp(q.kw[1]) !== q.o2) out.bad.push('word kw ' + q.text + ' ' + q.o1 + q.o2);
+            if (q.mid < 0 || q.ans < 0 || q.mid > T.NUM_MAX || q.ans > T.NUM_MAX) out.bad.push('word range ' + q.text);
+            if (!out.wex) out.wex = {}; if (!out.wex[q.o1 + q.o2]) out.wex[q.o1 + q.o2] = q.text + ' → ' + q.a + q.o1 + q.b + q.o2 + q.c + '=' + q.ans;
+          }
         }
       }
-      out.mix[mode] = { early, rate: tri / n, two };
+      out.mix[mode] = { early, rate: tri / n, two, from };
+      if (mode === 'word') out.wordPats = [...wp].sort().join(' ');
     }
-    out.word = T.sample('word', 400).filter((q) => q.tri).slice(0, 2).map((q) => q.text + ' → ' + q.ans);
     return out;
   });
   console.log(`うわげん NUM_MAX=${r.max}  わりあい TRI_RATE=${r.rate}  かいし TRI_START=${r.start}`);
   console.log('パターン：', JSON.stringify(r.pats), ' れい：', Object.values(r.ex).join('  '));
-  console.log('まざる わりあい：', Object.entries(r.mix).map(([k, v]) => `${k} ${(v.rate * 100).toFixed(1)}%（さいしょの ${r.start}もんに でた かず ${v.early}）`).join(' / '));
-  r.word.forEach((w) => console.log('ぶんしょう：', w));
+  console.log('まざる わりあい：', Object.entries(r.mix).map(([k, v]) => `${k} ${(v.rate * 100).toFixed(1)}%（さいしょの ${v.from}もんに でた かず ${v.early}）`).join(' / '));
+  console.log(`ぶんしょうの かいほう：${r.wordOk}もん せいかい してから。パターン：${r.wordPats}`);
+  Object.entries(r.wex).sort().forEach(([k, w]) => console.log(`ぶんしょう ${k}：`, w));
+  ok(r.wordPats === '++ +- -+ --', 'ぶんしょうの 4パターンが そろわない ' + r.wordPats);
   ok(r.bad.length === 0, 'はんいがい：' + r.bad.slice(0, 3).join(' '));
-  ok(r.pats.add === '++' && r.pats.sub === '--' && r.pats.mix === '++ +- -+ --' && r.pats.word === '++ --', 'パターンが ちがう ' + JSON.stringify(r.pats));
+  ok(r.pats.add === '++' && r.pats.sub === '--' && r.pats.mix === '++ +- -+ --' && r.pats.word === '++ +- -+ --', 'パターンが ちがう ' + JSON.stringify(r.pats));
   for (const [k, v] of Object.entries(r.mix)) { ok(v.early === 0, k + '：さいしょから 3つの かずが でた'); ok(v.rate > 0.2 && v.rate < 0.3, k + '：わりあいが 2〜3わりで ない ' + v.rate); ok(v.two > 0, k + '：2つの かずが でない'); }
   await p.close();
 }
@@ -113,21 +138,28 @@ const type = async (p, v) => { for (const ch of String(v)) await p.click(`[data-
   }
   console.log('がめんに でた パターン：', [...seenOps].sort().join(' '));
   ok(['＋＋', '＋−', '−＋', '−−'].every((x) => seenOps.has(x)), '4パターンが そろわない');
-  // ぶんしょうもんだい（3つの かず）
+  // ぶんしょうもんだい（3つの かず）：4パターンが でて、たす／ひくを 2かい えらび、しきが ことばと あう
   await p.click('[data-m=word]');
-  for (let i = 0; i < 4; i++) {
-    await p.waitForTimeout(1500);
+  const wseen = new Set();
+  for (let i = 0; i < 30 && wseen.size < 4; i++) {
+    await p.waitForTimeout(1600);
     const story = await p.textContent('.story'), c0 = await coins(p);
-    ok((story.match(/\d+/g) || []).length === 3, 'ぶんしょう：かずが 3つで ない ' + story);
-    await p.click('.tok:has(.kw) >> nth=0', { force: true });
-    const plus = /みんなで|ぜんぶで/.test(await p.textContent('.tok .kw'));
-    await p.click(`[data-o="${plus ? '+' : '-'}"]`, { force: true });
-    const text = await p.textContent('#eq'), q = solve(text);
-    ok(q.terms === 3 && q.ops === (plus ? '＋＋' : '−−'), 'ぶんしょう：しきが ちがう ' + text);
-    if (i === 0) console.log('ぶんしょう（がめん）：', story.replace(/\s+/g, ' ').trim(), '→', text.replace('？', q.ans));
-    await type(p, q.ans); await p.waitForTimeout(1500);
-    ok((await coins(p)) - c0 >= 30, 'ぶんしょう：コインが たりない ' + ((await coins(p)) - c0));
+    if (i === 0) {   // 1つめを わざと まちがえる → すすまない
+      await p.click('.tok:has(.kw) >> nth=0', { force: true });
+      const k0 = await p.$eval('.tok .kw', (e) => e.textContent);
+      await p.click(`[data-o="${KW_OP(k0) === '+' ? '-' : '+'}"]`, { force: true }); await p.waitForTimeout(80);
+      ok(!(await p.locator('#eq').count()) && (await p.locator('[data-act=op]').count()) === 2, 'ぶんしょう：まちがえても すすんだ');
+    }
+    const q = await solveWord(p);
+    ok(q.nums === 3 && q.terms === 3, 'ぶんしょう：かずが 3つで ない ' + story);
+    ok(q.ops === q.want, 'ぶんしょう：しきが ことばと あわない ' + story + ' / ' + q.text);
+    ok(q.steps.every((v) => v >= 0 && v <= 18), 'ぶんしょう：はんいがい ' + q.text);
+    if (!wseen.has(q.ops)) console.log(`ぶんしょう（がめん）${q.ops}：`, story.replace(/\s+/g, ' ').trim(), '→', q.text.replace('？', q.ans));
+    wseen.add(q.ops);
+    await p.waitForTimeout(1500);
+    ok((await coins(p)) - c0 >= (i === 0 ? 20 : 30), 'ぶんしょう：コインが たりない ' + ((await coins(p)) - c0));
   }
+  ok(wseen.size === 4, 'ぶんしょう：がめんで 4パターンが そろわない ' + [...wseen].join(' '));
   await p.close();
 }
 
@@ -149,15 +181,17 @@ const type = async (p, v) => { for (const ch of String(v)) await p.click(`[data-
     await p.click('[data-act=home]');
   }
   await p.click('[data-m=word]');
-  for (let i = 0; i < 6; i++) {
+  let w2 = 0, w3 = 0;
+  for (let i = 0; i < 16; i++) {
+    await p.waitForTimeout(1600);
+    const c0 = await coins(p), q = await solveWord(p);
+    if (q.nums === 3) w3++; else w2++;
+    ok(i >= 5 || q.nums === 2, 'ぶんしょう：5もん せいかいする まえに 3つの かずが でた');
+    ok(q.ops === q.want, 'ぶんしょう：しきが ことばと あわない ' + q.text);
     await p.waitForTimeout(1500);
-    await p.click('.tok:has(.kw) >> nth=0', { force: true });
-    const plus = /あわせて|みんなで|もらうと|ぜんぶで|ふえると/.test(await p.textContent('.tok .kw'));
-    await p.click(`[data-o="${plus ? '+' : '-'}"]`, { force: true });
-    const q = solve(await p.textContent('#eq')), c0 = await coins(p);
-    await type(p, q.ans); await p.waitForTimeout(1500);
-    ok((await coins(p)) > c0, 'ぶんしょう：せいかいに ならない');
+    ok((await coins(p)) - c0 >= 30, 'ぶんしょう：せいかいに ならない ' + q.text);
   }
+  console.log(`ぶんしょう 16もん：2つの かず ${w2}もん、3つの かず ${w3}もん`);
   console.log(`まぜて あそぶ：2つの かず ${two}もん、3つの かず ${tri}もん（けいさん 36もん中）`);
   ok(two > 0, '2つの かずが でない');
   await p.close();
